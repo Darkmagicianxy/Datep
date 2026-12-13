@@ -4,8 +4,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Shareable Date Picker</title>
-    <!-- Lightweight compression library to shrink share URLs by ~60-75% -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
     <style>
         body {
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
@@ -130,4 +128,374 @@
             box-shadow: 0 4px 10px rgba(255,61,0,0.3);
         }
         .btn-roll {
-            background-color:
+            background-color: #6200ea;
+            color: white;
+            border: none;
+            padding: 15px 40px;
+            font-size: 1.2rem;
+            border-radius: 30px;
+            box-shadow: 0 4px 15px rgba(98, 0, 234, 0.4);
+            width: 100%;
+            margin-bottom: 10px;
+        }
+        #current-list {
+            text-align: left;
+            background: rgba(0, 0, 0, 0.4);
+            padding: 10px;
+            border-radius: 10px;
+            max-height: 150px;
+            overflow-y: auto;
+            font-size: 0.9rem;
+            color: #bbb;
+            margin-bottom: 20px;
+        }
+        .list-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 6px 0;
+            border-bottom: 1px solid rgba(255,255,255,0.05);
+            align-items: center;
+        }
+        .btn-delete {
+            color: #ff5252;
+            background: none;
+            border: none;
+            font-size: 1.1rem;
+            padding: 0 5px;
+        }
+        #results {
+            margin-top: 10px;
+            width: 100%;
+        }
+        .date-item {
+            background: rgba(255, 255, 255, 0.2);
+            backdrop-filter: blur(5px);
+            padding: 15px;
+            margin: 10px 0;
+            border-radius: 8px;
+            font-size: 1.3rem;
+            font-weight: bold;
+            border-left: 5px solid #ffdf00;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="emoji-bg"></div>
+
+    <h1 id="main-title">Custom Picker 🗓️</h1>
+    <p>Setup your parameters and generate results</p>
+    
+    <div class="container">
+        <div class="input-group">
+            <label>📸 Photo:</label>
+            <label for="image-uploader" class="file-label">Upload (Auto-shrunk)</label>
+            <input type="file" id="image-uploader" accept="image/*">
+        </div>
+
+        <div class="input-group">
+            <input type="text" id="photo-url-input" placeholder="Or paste image URL (shortest link)...">
+            <button type="button" class="btn-update" id="photo-url-btn">Set</button>
+        </div>
+
+        <div class="input-group">
+            <input type="text" id="emoji-input" placeholder="Background emoji (e.g. 😈)..." maxlength="4">
+            <button type="button" class="btn-update" id="emoji-submit-btn">Apply</button>
+        </div>
+
+        <hr style="border: 0; border-top: 1px solid rgba(255,255,255,0.1); margin-bottom: 15px;">
+
+        <div class="input-group">
+            <input type="text" id="title-input" placeholder="Change page title...">
+            <button type="button" class="btn-update" id="title-submit-btn">Update</button>
+        </div>
+
+        <div class="input-group">
+            <input type="text" id="button-text-input" placeholder="Change action button text...">
+            <button type="button" class="btn-update" id="button-text-btn">Update</button>
+        </div>
+
+        <div class="input-group">
+            <label for="items-to-select">Results to select:</label>
+            <input type="number" id="items-to-select" value="2" min="1">
+        </div>
+
+        <hr style="border: 0; border-top: 1px solid rgba(255,255,255,0.1); margin-bottom: 15px;">
+
+        <div class="input-group">
+            <input type="text" id="new-option" placeholder="Add option text...">
+            <button type="button" class="btn-add" id="option-submit-btn">Add</button>
+        </div>
+
+        <div id="current-list"></div>
+
+        <button type="button" class="btn-share" id="share-btn">🔗 Copy Short Share Link</button>
+
+        <button type="button" class="btn-roll" id="roll-btn">Choose a Date</button>
+    </div>
+
+    <div class="container" style="background: transparent; box-shadow: none; padding: 0;">
+        <div id="results"></div>
+    </div>
+
+    <script>
+        let locations = [];
+        let activeEmoji = "";
+        let activePhoto = "";
+
+        // Built-in UTF-8 URL-safe Base64 encoder/decoder (zero external dependencies)
+        function encodeState(obj) {
+            const json = JSON.stringify(obj);
+            const bytes = new TextEncoder().encode(json);
+            let bin = "";
+            for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+            return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+        }
+
+        function decodeState(str) {
+            let b64 = str.replace(/-/g, "+").replace(/_/g, "/");
+            while (b64.length % 4) b64 += "=";
+            const bin = atob(b64);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            return JSON.parse(new TextDecoder().decode(bytes));
+        }
+
+        // Uses a compact array instead of object keys to keep links short:
+        // [title, buttonText, count, locationsArray, emoji, photo]
+        function buildShareLink() {
+            const baseUrl = window.location.href.split("#")[0].split("?")[0];
+            const title = document.getElementById("main-title").innerText;
+            const btn = document.getElementById("roll-btn").innerText;
+            const count = document.getElementById("items-to-select").value;
+
+            const isDefault =
+                title === "Custom Picker 🗓️" &&
+                btn === "Choose a Date" &&
+                count === "2" &&
+                locations.length === 0 &&
+                !activeEmoji &&
+                !activePhoto;
+
+            if (isDefault) return baseUrl;
+
+            const compact = [
+                title === "Custom Picker 🗓️" ? "" : title,
+                btn === "Choose a Date" ? "" : btn,
+                count === "2" ? "" : count,
+                locations,
+                activeEmoji,
+                activePhoto
+            ];
+
+            return baseUrl + "#" + encodeState(compact);
+        }
+
+        function syncURL() {
+            try {
+                const newUrl = buildShareLink();
+                window.history.replaceState(null, "", newUrl);
+            } catch (e) {
+                // Ignore if running in restricted sandbox
+            }
+        }
+
+        function loadSharedConfig() {
+            const hash = window.location.hash.substring(1);
+            if (!hash) return;
+
+            try {
+                const decoded = decodeState(hash);
+                if (!Array.isArray(decoded)) return;
+
+                if (decoded[0]) document.getElementById("main-title").innerText = decoded[0];
+                if (decoded[1]) document.getElementById("roll-btn").innerText = decoded[1];
+                if (decoded[2]) document.getElementById("items-to-select").value = decoded[2];
+                if (Array.isArray(decoded[3])) locations = decoded[3];
+                if (decoded[4]) {
+                    activeEmoji = decoded[4];
+                    applyEmojiPattern(activeEmoji, false);
+                }
+                if (decoded[5]) {
+                    activePhoto = decoded[5];
+                    document.body.style.backgroundImage = `url('${activePhoto}')`;
+                }
+                updateListUI(false);
+            } catch (err) {
+                console.error("Failed to parse shared link", err);
+            }
+        }
+
+        function applyEmojiPattern(val, shouldSync = true) {
+            const bgLayer = document.getElementById("emoji-bg");
+            document.body.style.backgroundImage = "none";
+            activePhoto = "";
+            let pattern = "";
+            for (let i = 0; i < 600; i++) { pattern += val + " "; }
+            bgLayer.innerText = pattern;
+            if (shouldSync) syncURL();
+        }
+
+        // Compresses uploaded photos to a small 260px thumbnail so they fit in a URL
+        document.getElementById("image-uploader").addEventListener("change", function() {
+            const file = this.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const img = new Image();
+                img.onload = function() {
+                    const canvas = document.createElement("canvas");
+                    const maxDim = 260;
+                    let width = img.width;
+                    let height = img.height;
+
+                    if (width > height && width > maxDim) {
+                        height *= maxDim / width;
+                        width = maxDim;
+                    } else if (height > maxDim) {
+                        width *= maxDim / height;
+                        height = maxDim;
+                    }
+
+                    canvas.width = width;
+                    canvas.height = height;
+                    const ctx = canvas.getContext("2d");
+                    ctx.drawImage(img, 0, 0, width, height);
+
+                    document.getElementById("emoji-bg").innerText = "";
+                    activeEmoji = "";
+                    activePhoto = canvas.toDataURL("image/jpeg", 0.4);
+                    document.body.style.backgroundImage = `url('${activePhoto}')`;
+                    syncURL();
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+        });
+
+        document.getElementById("photo-url-btn").addEventListener("click", function() {
+            const urlInput = document.getElementById("photo-url-input");
+            const val = urlInput.value.trim();
+            if (val !== "") {
+                document.getElementById("emoji-bg").innerText = "";
+                activeEmoji = "";
+                activePhoto = val;
+                document.body.style.backgroundImage = `url('${activePhoto}')`;
+                urlInput.value = "";
+                syncURL();
+            }
+        });
+
+        document.getElementById("emoji-submit-btn").addEventListener("click", function() {
+            const emojiInput = document.getElementById("emoji-input");
+            const val = emojiInput.value.trim();
+            if (val !== "") {
+                activeEmoji = val;
+                applyEmojiPattern(val, true);
+                emojiInput.value = "";
+            } else {
+                activeEmoji = "";
+                document.getElementById("emoji-bg").innerText = "";
+                syncURL();
+            }
+        });
+
+        document.getElementById("share-btn").addEventListener("click", function() {
+            syncURL();
+            const link = buildShareLink();
+            navigator.clipboard.writeText(link).then(() => {
+                alert(`✨ Short link copied! (${link.length} characters)`);
+            }).catch(() => {
+                prompt("Copy this link to send to your friend:", link);
+            });
+        });
+
+        function updateListUI(shouldSync = true) {
+            const listDiv = document.getElementById("current-list");
+            if (locations.length === 0) {
+                listDiv.innerHTML = "<em>Pool is empty. Add elements above!</em>";
+                if (shouldSync) syncURL();
+                return;
+            }
+            listDiv.innerHTML = "<strong>Current Options pool:</strong><br>";
+            locations.forEach((loc, index) => {
+                const div = document.createElement("div");
+                div.className = "list-item";
+                div.innerHTML = `<span>${loc}</span> <button type="button" class="btn-delete" data-index="${index}">✕</button>`;
+                listDiv.appendChild(div);
+            });
+
+            listDiv.querySelectorAll('.btn-delete').forEach(btn => {
+                btn.addEventListener('click', function() {
+                    const idx = parseInt(this.getAttribute('data-index'));
+                    locations.splice(idx, 1);
+                    updateListUI(true);
+                });
+            });
+
+            if (shouldSync) syncURL();
+        }
+
+        document.getElementById("title-submit-btn").addEventListener("click", function() {
+            const titleInput = document.getElementById("title-input");
+            if (titleInput.value.trim() !== "") {
+                document.getElementById("main-title").innerText = titleInput.value.trim();
+                titleInput.value = "";
+                syncURL();
+            }
+        });
+
+        document.getElementById("button-text-btn").addEventListener("click", function() {
+            const btnInput = document.getElementById("button-text-input");
+            if (btnInput.value.trim() !== "") {
+                document.getElementById("roll-btn").innerText = btnInput.value.trim();
+                btnInput.value = "";
+                syncURL();
+            }
+        });
+
+        document.getElementById("items-to-select").addEventListener("change", syncURL);
+
+        document.getElementById("option-submit-btn").addEventListener("click", function() {
+            const input = document.getElementById("new-option");
+            if (input.value.trim() !== "") {
+                locations.push(input.value.trim());
+                input.value = "";
+                updateListUI(true);
+            }
+        });
+
+        document.getElementById("new-option").addEventListener("keypress", function(e) {
+            if (e.key === "Enter") document.getElementById("option-submit-btn").click();
+        });
+
+        document.getElementById("roll-btn").addEventListener("click", function() {
+            const resultDiv = document.getElementById("results");
+            resultDiv.innerHTML = "";
+            let targetCount = parseInt(document.getElementById("items-to-select").value) || 1;
+
+            if (locations.length < 1) {
+                resultDiv.innerHTML = "<div class='date-item' style='border-left-color: #ff5252;'>Add options to your pool first!</div>";
+                return;
+            }
+
+            const selectedIndices = new Set();
+            const maxToSelect = Math.min(targetCount, locations.length);
+            while (selectedIndices.size < maxToSelect) {
+                selectedIndices.add(Math.floor(Math.random() * locations.length));
+            }
+
+            selectedIndices.forEach(index => {
+                const p = document.createElement("div");
+                p.className = "date-item";
+                p.innerText = locations[index];
+                resultDiv.appendChild(p);
+            });
+        });
+
+        loadSharedConfig();
+        if (locations.length === 0) updateListUI(false);
+    </script>
+</body>
+</html>
